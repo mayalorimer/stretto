@@ -489,7 +489,11 @@ def make_vanilla_configurator(model_name: str, join_strategy: str = "all"):
     return configurator
 
 
-def _make_decision_configurator(extraction_model_key: str, extract_pairs: bool):
+def _make_decision_configurator(
+    extraction_model_key: str,
+    extract_pairs: bool,
+    vanilla_extraction: bool = False,
+):
     """Decision configurator using d3-lite for decision or extract+decision joins.
 
     Uses the selected Qwen model for extraction when extract_pairs is enabled.
@@ -503,6 +507,7 @@ def _make_decision_configurator(extraction_model_key: str, extract_pairs: bool):
         spec.model_name,
         effective_compression_ratio=0.0,
         materialized_compression_ratio=0.0,
+        vanilla=vanilla_extraction,
     )
     decision_backend = DecisionModelTextQABackend()
     cost = registry.cost_for(0.0, spec.size_class)
@@ -560,10 +565,14 @@ def make_decision_only_configurator(extraction_model_key: str = "qwen3B"):
     )
 
 
-def make_extract_decision_configurator(extraction_model_key: str = "qwen3B"):
+def make_extract_decision_configurator(
+    extraction_model_key: str = "qwen3B",
+    vanilla_extraction: bool = False,
+):
     return _make_decision_configurator(
         extraction_model_key=extraction_model_key,
         extract_pairs=True,
+        vanilla_extraction=vanilla_extraction,
     )
 
 
@@ -833,7 +842,10 @@ def _run(args, parser):
 
     # Decision model variants: one for decision-only joins, one for extract+decision joins
     method_configurators["dec"] = make_decision_only_configurator("qwen3B")
-    method_configurators["x-dec"] = make_extract_decision_configurator("qwen3B")
+    method_configurators["x-dec"] = make_extract_decision_configurator(
+        "qwen3_08B",
+        vanilla_extraction=True,
+    )
     
     # Collect predictions from KV-cache methods
     all_predictions = {}

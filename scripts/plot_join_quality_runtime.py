@@ -150,7 +150,15 @@ for csv_path in root.rglob("*_metrics.csv"):
                 "query_number": query_number,
                 "method": method,
                 "series": flow,
-                "label": method,
+                "label": (
+                    "extract&decision"
+                    if method == "x-dec"
+                    else (
+                        method
+                        if flow in ("Unknown", "Traditional Join")
+                        else f"{flow} ({method})"
+                    )
+                ),
                 "runtime_sec": point_runtime,
                 "f1_score": float(metric["f1_score"]),
             })
@@ -160,31 +168,24 @@ if not rows:
 
 summary = pd.DataFrame(rows)
 
-METHOD_DISPLAY_NAMES = {
-    "x-dec": "extract&decision (Qwen-3B/d3-lite)",
-}
-
 panels = list(dict.fromkeys(summary["panel"]))
 methods = list(dict.fromkeys(summary["method"]))
-method_styles = {
+method_labels = (
+    summary.drop_duplicates("method").set_index("method")["label"].to_dict()
+)
+flow_styles = {
     "Extract + Match": {"color": "#4C78A8", "marker": "o"},
     "Extract + QA": {"color": "#F2C14E", "marker": "s"},
     "Extract + Decision": {"color": "#A45BB7", "marker": "^"},
     "Decision": {"color": "#E67E22", "marker": "D"},
     "Text QA": {"color": "#A65628", "marker": "P"},
-    "Traditional Join": {"color": "#59A14F", "marker": "X"},
+    "Traditional Join": {"color": "#59A14F", "marker": "o"},
     "Unknown": {"color": "#777777", "marker": "*"},
 }
 
 # Fall back to unique colors for method names such as vanillaQwen3B/x-dec/dec.
 colors = list(plt.cm.tab10(range(max(len(methods), 1))))
-method_colors = {
-    method: method_styles.get(method, {"color": None})["color"]
-    for method in methods
-}
-for index, method in enumerate(methods):
-    if method_colors[method] is None:
-        method_colors[method] = colors[index % len(colors)]
+method_colors = {method: colors[index % len(colors)] for index, method in enumerate(methods)}
 
 
 def method_rows(method):
@@ -228,10 +229,10 @@ for ax, panel in zip(axes, panels):
         if method_data.empty:
             continue
 
-        style = method_styles.get(method)
+        flow = method_data.iloc[0]["series"]
+        style = flow_styles.get(flow)
         marker = style["marker"] if style else "o"
 
-        display_method = METHOD_DISPLAY_NAMES.get(method, method)
         ax.plot(
             method_data["runtime_sec"],
             method_data["f1_score"],
@@ -240,7 +241,7 @@ for ax, panel in zip(axes, panels):
             markersize=8,
             linewidth=2.0,
             alpha=0.95,
-            label=display_method,
+            label=method_labels[method],
             zorder=3,
         )
 
@@ -355,12 +356,14 @@ for panel_index, query_number in enumerate(query_numbers):
         f1 = float(method_row.iloc[0]["f1_score"])
         runtime = float(method_row.iloc[0]["runtime_sec"])
         runtimes.append(runtime)
-        display_method = METHOD_DISPLAY_NAMES.get(method, method)
+        display_method = method_labels[method]
         ax.scatter(
             runtime,
             f1,
             color=method_colors[method],
-            marker=method_styles.get(method, {}).get("marker", "o"),
+            marker=flow_styles.get(method_row.iloc[0]["series"], {}).get(
+                "marker", "o"
+            ),
             s=100,
             edgecolor="white",
             linewidth=0.8,
