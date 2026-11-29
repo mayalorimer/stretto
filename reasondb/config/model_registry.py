@@ -91,6 +91,13 @@ MODEL_SPECS = {
         "family": "qwen",
         "size_class": "small",
     },
+    "qwen3_4B": {
+        "model_name": "Qwen/Qwen3.5-4B",
+        "port": 5052,
+        "method_prefix": "kvQwen3_4B",
+        "family": "qwen",
+        "size_class": "small",
+    },
     # Vision-language (VL) models — served by kv_cache_image_qa_server.py, not the
     # text server. LLaVA uses ports 5008/5009; the other VL models are even-spaced
     # from 5040 like the text families above.
