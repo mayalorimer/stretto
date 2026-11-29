@@ -128,8 +128,6 @@ for csv_path in root.rglob("*_metrics.csv"):
             query_number = query_numbers.get(query)
             if query_number is None:
                 continue
-            if query_number in (9, 10):
-                continue
 
             metric_runtime = metric.get("execution_cost_runtime")
             if pd.notna(metric_runtime) and float(metric_runtime) > 0:
