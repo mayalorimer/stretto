@@ -843,7 +843,7 @@ def _run(args, parser):
     # Decision model variants: one for decision-only joins, one for extract+decision joins
     method_configurators["dec"] = make_decision_only_configurator("qwen3B")
     method_configurators["x-dec"] = make_extract_decision_configurator(
-        "qwen3_08B",
+        "qwen3B",
         vanilla_extraction=True,
     )
     
