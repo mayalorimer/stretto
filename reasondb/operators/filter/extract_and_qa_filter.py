@@ -386,19 +386,15 @@ class ExtractAndQaFilter(PhysicalOperator):
         t_overhead_mid = _time.time() - t_mid
 
         # --- Phase 6: direct LLM evaluation of extracted pairs ---
-        # The filled-in template is the whole prompt: both extracted values are inline.
-        match_questions = [
-            match_template.format(first_extracted=left, second_extracted=right)
-            for left, right in unique_pairs
-        ]
         t2 = _time.time()
         logger.info(
             __name__,
             f"ExtractAndQaFilter: direct LLM match evaluation "
-            f"({len(match_questions)} unique questions) starting...",
+            f"({len(unique_pairs)} unique questions) starting...",
         )
-        match_results, runtime3, cost3 = await self._run_match_questions(
-            questions=match_questions,
+        match_results, runtime3, cost3 = await self._run_match_pairs(
+            extracted_pairs=unique_pairs,
+            match_template=match_template,
             logger=logger / "match",
         )
         logger.info(
@@ -455,6 +451,21 @@ class ExtractAndQaFilter(PhysicalOperator):
             boolean_question=True,
             logger=logger,
         )
+
+    async def _run_match_pairs(
+        self,
+        extracted_pairs: Sequence[Tuple[str, str]],
+        match_template: str,
+        logger: FileLogger,
+    ):
+        questions = [
+            match_template.format(
+                first_extracted=left,
+                second_extracted=right,
+            )
+            for left, right in extracted_pairs
+        ]
+        return await self._run_match_questions(questions=questions, logger=logger)
 
     # ------------------------------------------------------------------
     # Helpers
