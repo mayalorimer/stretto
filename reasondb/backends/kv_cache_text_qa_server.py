@@ -1430,7 +1430,7 @@ class KvTextQaModelWrapper(KVCachingBackendBase):
             instruction = "Answer the following question based on the context. Do not add any other comments."
         all_questions = [instruction + " " + q for q in all_questions]
 
-        answer_prefix = "Answer: "
+        answer_prefix = "Answer: " if boolean_question else "Answer:"
         max_new_tokens = 4 if boolean_question else 64
         id0 = self.tokenizer.convert_tokens_to_ids("0")
         id1 = self.tokenizer.convert_tokens_to_ids("1")
@@ -1545,7 +1545,7 @@ class KvTextQaModelWrapper(KVCachingBackendBase):
                     generated.sequences[:, input_len:],
                     skip_special_tokens=True,
                 )
-                answers.extend(decoded)
+                answers.extend(s.strip() for s in decoded)
 
                 del inputs, generated, logits, log_probs
 
