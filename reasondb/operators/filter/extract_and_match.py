@@ -114,6 +114,7 @@ class ExtractAndMatchFilter(PhysicalOperator):
         self.batch_size = 5
         self.extraction_trace_method: Optional[str] = None
         self.extraction_trace_rows: list[Dict[str, Any]] = []
+        self.decision_trace_rows: list[Dict[str, Any]] = []
         super().__init__(quality=quality, fake_cost=fake_cost)
 
     async def get_observation(
