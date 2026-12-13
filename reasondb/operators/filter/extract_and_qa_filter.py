@@ -1,4 +1,4 @@
-from typing import Any, Callable, Dict, Optional, Sequence, Type, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Type, Tuple
 import math
 import pandas as pd
 import torch
@@ -14,6 +14,10 @@ from reasondb.database.indentifier import (
 from reasondb.database.database import Database
 from reasondb.database.intermediate_state import IntermediateState
 from reasondb.evaluation.benchmark import LabelsDefinition
+from reasondb.evaluation.extraction_trace import (
+    build_extraction_trace_rows,
+    query_name_from_expression,
+)
 from reasondb.optimizer.sampler import ProfilingSampleSpecification
 from reasondb.query_plan.capabilities import Capabilities, BaseCapability
 from reasondb.query_plan.llm_parameters import (
@@ -155,6 +159,9 @@ class ExtractAndQaFilter(PhysicalOperator):
         self.text_qa_backend = text_qa_backend
         self.threshold_lower = threshold_lower
         self.threshold_upper = threshold_upper
+        self.extraction_trace_method: Optional[str] = None
+        self.extraction_trace_rows: list[Dict[str, Any]] = []
+        self.decision_trace_rows: list[Dict[str, Any]] = []
         super().__init__(quality=quality, fake_cost=fake_cost)
 
     # ------------------------------------------------------------------
@@ -361,6 +368,31 @@ class ExtractAndQaFilter(PhysicalOperator):
             __name__,
             f"ExtractAndQaFilter: extraction right done in {_time.time() - t1:.3f}s",
         )
+        trace_method = getattr(self, "extraction_trace_method", None)
+        if trace_method is not None:
+            expression = observation.logical_plan_step.expression
+            self.extraction_trace_rows.extend(
+                build_extraction_trace_rows(
+                    method=trace_method,
+                    expression=expression,
+                    side="left",
+                    question=question1,
+                    data=unique_left,
+                    text_column=col1_name,
+                    answers=answers1_unique,
+                )
+            )
+            self.extraction_trace_rows.extend(
+                build_extraction_trace_rows(
+                    method=trace_method,
+                    expression=expression,
+                    side="right",
+                    question=question2,
+                    data=unique_right,
+                    text_column=col2_name,
+                    answers=answers2_unique,
+                )
+            )
 
         # --- Phase 4+5: build lookup dicts + deduplicate pairs (non-LLM overhead) ---
         t_mid = _time.time()
@@ -401,6 +433,46 @@ class ExtractAndQaFilter(PhysicalOperator):
             __name__,
             f"ExtractAndQaFilter: match evaluation done in {_time.time() - t2:.3f}s",
         )
+        trace_method = getattr(self, "extraction_trace_method", None)
+        if trace_method is not None:
+            request_payloads = self._get_match_request_payloads(
+                extracted_pairs=unique_pairs,
+                match_template=match_template,
+            )
+            result_by_pair = dict(zip(unique_pairs, match_results))
+            payload_by_pair = dict(zip(unique_pairs, request_payloads))
+            query_name = query_name_from_expression(
+                observation.logical_plan_step.expression
+            )
+            left_text_position = input_data.columns.get_loc(col1_name)
+            right_text_position = input_data.columns.get_loc(col2_name)
+            for data_id, row, left_answer, right_answer in zip(
+                input_data.index, input_data.itertuples(index=False, name=None), texts1, texts2
+            ):
+                pair = (left_answer, right_answer)
+                answer, log_odds, _ = result_by_pair[pair]
+                question, context = payload_by_pair[pair]
+                self.decision_trace_rows.append(
+                    {
+                        "method": trace_method,
+                        "query": query_name,
+                        "_source_expression": (
+                            observation.logical_plan_step.expression
+                        ),
+                        "left_review_index": data_id[0]
+                        if isinstance(data_id, tuple)
+                        else data_id,
+                        "right_review_index": data_id[-1]
+                        if isinstance(data_id, tuple)
+                        else data_id,
+                        "left_text": row[left_text_position],
+                        "right_text": row[right_text_position],
+                        "question": question,
+                        "context": context,
+                        "answer": answer,
+                        "log_odds": float(log_odds),
+                    }
+                )
 
         # --- Phase 7: assemble mask (non-LLM overhead) ---
         t_post = _time.time()
@@ -452,19 +524,30 @@ class ExtractAndQaFilter(PhysicalOperator):
             logger=logger,
         )
 
+    def _get_match_request_payloads(
+        self,
+        extracted_pairs: Sequence[Tuple[str, str]],
+        match_template: str,
+    ) -> List[Tuple[str, str]]:
+        return [
+            (
+                match_template.format(
+                    first_extracted=left,
+                    second_extracted=right,
+                ),
+                "",
+            )
+            for left, right in extracted_pairs
+        ]
+
     async def _run_match_pairs(
         self,
         extracted_pairs: Sequence[Tuple[str, str]],
         match_template: str,
         logger: FileLogger,
     ):
-        questions = [
-            match_template.format(
-                first_extracted=left,
-                second_extracted=right,
-            )
-            for left, right in extracted_pairs
-        ]
+        requests = self._get_match_request_payloads(extracted_pairs, match_template)
+        questions = [question for question, _ in requests]
         return await self._run_match_questions(questions=questions, logger=logger)
 
     # ------------------------------------------------------------------

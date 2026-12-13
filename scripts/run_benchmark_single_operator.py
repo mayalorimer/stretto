@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import os
 import numpy as np
@@ -8,6 +9,11 @@ from pathlib import Path
 from typing import Optional
 
 from reasondb.evaluation.benchmark import RandomBenchmark
+from reasondb.evaluation.extraction_trace import (
+    DECISION_TRACE_COLUMNS,
+    EXTRACTION_TRACE_COLUMNS,
+    query_name_from_expression,
+)
 from reasondb.evaluation.single_operator_queries import (
     get_extract_single_operator_queries,
     get_join_single_operator_queries,
@@ -70,6 +76,17 @@ from reasondb.operators.tranform.python_transform import PythonTransform
 from reasondb.backends.text_embeddings import TextSimilarityBackend
 
 logger = logging.getLogger(__name__)
+
+
+def _extraction_trace_cache_path(
+    result_dir: Path, method_name: str, query: str
+) -> Path:
+    query_hash = hashlib.sha256(query.encode("utf-8")).hexdigest()
+    return result_dir / "extraction_trace_cache" / method_name / f"{query_hash}.json"
+
+
+def _trace_expression_from_query(query: str) -> str:
+    return query.rsplit(" -- ", 1)[-1].strip()
 
 
 BENCHMARKS = {
@@ -850,6 +867,8 @@ def _run(args, parser):
     # Collect predictions from KV-cache methods
     all_predictions = {}
     all_costs = {}
+    extraction_trace_rows = []
+    decision_trace_rows = []
     
     for method_name in args.kv_methods:
         if method_name not in method_configurators:
@@ -858,6 +877,35 @@ def _run(args, parser):
         
         logger.info(f"Running predictions with {method_name}...")
         method_config = method_configurators[method_name]
+        extraction_trace_operators = (
+            [
+                operator
+                for operator in method_config.physical_operators.join_predicates
+                if isinstance(operator, (ExtractAndMatchFilter, ExtractAndQaFilter))
+            ]
+            if args.only_join
+            else []
+        )
+        for operator in extraction_trace_operators:
+            operator.extraction_trace_method = method_name
+            operator.extraction_trace_rows.clear()
+            operator.decision_trace_rows.clear()
+
+        cached_trace_rows = []
+        cached_decision_rows = []
+        queries_missing_trace = []
+        if extraction_trace_operators:
+            for query in queries:
+                trace_path = _extraction_trace_cache_path(
+                    result_dir, method_name, query.query
+                )
+                if not trace_path.exists():
+                    queries_missing_trace.append(query.query)
+                    continue
+                with trace_path.open("r", encoding="utf-8") as trace_file:
+                    trace_payload = json.load(trace_file)
+                cached_trace_rows.extend(trace_payload["extractions"])
+                cached_decision_rows.extend(trace_payload["decisions"])
         
         executor = Executor(
             name=method_name,
@@ -872,10 +920,72 @@ def _run(args, parser):
                 queries,
                 results_cache_dir=result_dir / "cache" / method_name,
                 reset_db_before_each_query=True,
+                force_running_queries=(
+                    queries_missing_trace
+                    if extraction_trace_operators
+                    else []
+                ),
             )
         
+        current_extraction_rows = [
+            row
+            for operator in extraction_trace_operators
+            for row in operator.extraction_trace_rows
+        ]
+        current_decision_rows = [
+            row
+            for operator in extraction_trace_operators
+            for row in operator.decision_trace_rows
+        ]
+        for query in queries:
+            if query.query not in queries_missing_trace:
+                continue
+            trace_expression = _trace_expression_from_query(query.query)
+            trace_payload = {
+                "extractions": [
+                    row for row in current_extraction_rows
+                    if row["_source_expression"] == trace_expression
+                ],
+                "decisions": [
+                    row for row in current_decision_rows
+                    if row["_source_expression"] == trace_expression
+                ],
+            }
+            trace_path = _extraction_trace_cache_path(
+                result_dir, method_name, query.query
+            )
+            trace_path.parent.mkdir(parents=True, exist_ok=True)
+            with trace_path.open("w", encoding="utf-8") as trace_file:
+                json.dump(
+                    trace_payload,
+                    trace_file,
+                    ensure_ascii=False,
+                    default=lambda value: value.item()
+                    if isinstance(value, np.generic)
+                    else str(value),
+                )
+
+        extraction_trace_rows.extend(cached_trace_rows)
+        extraction_trace_rows.extend(current_extraction_rows)
+        decision_trace_rows.extend(cached_decision_rows)
+        decision_trace_rows.extend(current_decision_rows)
+
         all_predictions[method_name] = benchmark_result.results
         all_costs[method_name] = benchmark_result.costs
+
+    if args.only_join:
+        extraction_output = result_dir / "extractions.csv"
+        pd.DataFrame(
+            extraction_trace_rows,
+            columns=EXTRACTION_TRACE_COLUMNS,
+        ).to_csv(extraction_output, index=False)
+        logger.info("Saved extraction traces to %s", extraction_output)
+        decision_output = result_dir / "decisions.csv"
+        pd.DataFrame(
+            decision_trace_rows,
+            columns=DECISION_TRACE_COLUMNS,
+        ).to_csv(decision_output, index=False)
+        logger.info("Saved decision traces to %s", decision_output)
 
     # Get the runtime estimate for the requested subset
     if num_items is not None:
