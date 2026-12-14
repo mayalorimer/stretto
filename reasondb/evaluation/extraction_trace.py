@@ -28,6 +28,24 @@ DECISION_TRACE_COLUMNS = (
     "log_odds",
 )
 
+DECISION_DETAILS_COLUMNS = (
+    "method",
+    "query",
+    "left_review_index",
+    "left_review",
+    "left_extraction",
+    "left_extraction_question",
+    "right_review_index",
+    "right_review",
+    "right_extraction",
+    "right_extraction_question",
+    "decision_question",
+    "decision_context",
+    "request_payload",
+    "decision_response",
+    "log_odds",
+)
+
 
 def query_name_from_expression(expression: str) -> str:
     """Remove the two source-column references from a join expression."""
@@ -70,3 +88,53 @@ def build_extraction_trace_rows(
             }
         )
     return records
+
+
+def build_decision_details_rows(
+    extraction_rows: Sequence[Dict[str, Any]],
+    decision_rows: Sequence[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Join pair decisions with the source reviews and extracted values."""
+    extraction_by_index = {}
+    extraction_by_text = {}
+    for row in extraction_rows:
+        scoped_key = (row["method"], row["query"], row["side"])
+        extraction_by_index[(*scoped_key, row["review_index"])] = row
+        extraction_by_text[(*scoped_key, row["text"])] = row
+
+    details = []
+    for decision in decision_rows:
+        method = decision["method"]
+        query = decision["query"]
+
+        def find_extraction(side: str) -> Dict[str, Any]:
+            review_index = decision[f"{side}_review_index"]
+            review_text = decision[f"{side}_text"]
+            scoped_key = (method, query, side)
+            return extraction_by_index.get(
+                (*scoped_key, review_index),
+                extraction_by_text.get((*scoped_key, review_text), {}),
+            )
+
+        left = find_extraction("left")
+        right = find_extraction("right")
+        details.append(
+            {
+                "method": method,
+                "query": query,
+                "left_review_index": decision["left_review_index"],
+                "left_review": decision["left_text"],
+                "left_extraction": left.get("answer", ""),
+                "left_extraction_question": left.get("question", ""),
+                "right_review_index": decision["right_review_index"],
+                "right_review": decision["right_text"],
+                "right_extraction": right.get("answer", ""),
+                "right_extraction_question": right.get("question", ""),
+                "decision_question": decision["question"],
+                "decision_context": decision["context"],
+                "request_payload": decision.get("request_payload", ""),
+                "decision_response": decision["answer"],
+                "log_odds": decision["log_odds"],
+            }
+        )
+    return details

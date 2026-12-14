@@ -1,4 +1,5 @@
 from typing import Any, Callable, Dict, List, Optional, Sequence, Type, Tuple
+import json
 import math
 import pandas as pd
 import torch
@@ -452,6 +453,17 @@ class ExtractAndQaFilter(PhysicalOperator):
                 pair = (left_answer, right_answer)
                 answer, log_odds, _ = result_by_pair[pair]
                 question, context = payload_by_pair[pair]
+                decision_backend = getattr(self, "decision_backend", None)
+                request_builder = getattr(
+                    decision_backend, "build_system_one_request", None
+                )
+                request_payload = (
+                    json.dumps(
+                        request_builder(question, context), ensure_ascii=False
+                    )
+                    if request_builder is not None
+                    else ""
+                )
                 self.decision_trace_rows.append(
                     {
                         "method": trace_method,
@@ -469,6 +481,7 @@ class ExtractAndQaFilter(PhysicalOperator):
                         "right_text": row[right_text_position],
                         "question": question,
                         "context": context,
+                        "request_payload": request_payload,
                         "answer": answer,
                         "log_odds": float(log_odds),
                     }

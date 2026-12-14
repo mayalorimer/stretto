@@ -135,13 +135,7 @@ class DecisionModelTextQABackend(TextQaBackend):
 
         started = time.perf_counter()
         result = self.model.system_one(
-            state=context,
-            questions={
-                "decision": {
-                    "type": "noul",
-                    "instructions": question,
-                }
-            },
+            **self.build_system_one_request(question, context)
         )
         probability = result["answers"]["decision"]["noul"]
         if not isinstance(probability, (int, float)):
@@ -157,6 +151,18 @@ class DecisionModelTextQABackend(TextQaBackend):
             time.perf_counter() - started,
             0.0,
         )
+
+    @staticmethod
+    def build_system_one_request(question: str, context: str) -> Dict[str, Any]:
+        return {
+            "state": context,
+            "questions": {
+                "decision": {
+                    "type": "noul",
+                    "instructions": question,
+                }
+            },
+        }
 
     @staticmethod
     def _require_boolean_question(boolean_question: bool):

@@ -10,8 +10,10 @@ from typing import Optional
 
 from reasondb.evaluation.benchmark import RandomBenchmark
 from reasondb.evaluation.extraction_trace import (
+    DECISION_DETAILS_COLUMNS,
     DECISION_TRACE_COLUMNS,
     EXTRACTION_TRACE_COLUMNS,
+    build_decision_details_rows,
     query_name_from_expression,
 )
 from reasondb.evaluation.single_operator_queries import (
@@ -986,6 +988,16 @@ def _run(args, parser):
             columns=DECISION_TRACE_COLUMNS,
         ).to_csv(decision_output, index=False)
         logger.info("Saved decision traces to %s", decision_output)
+        decision_details_output = result_dir / "decision_details.csv"
+        decision_details = build_decision_details_rows(
+            extraction_rows=extraction_trace_rows,
+            decision_rows=decision_trace_rows,
+        )
+        pd.DataFrame(
+            decision_details,
+            columns=DECISION_DETAILS_COLUMNS,
+        ).to_csv(decision_details_output, index=False)
+        logger.info("Saved combined decision details to %s", decision_details_output)
 
     # Get the runtime estimate for the requested subset
     if num_items is not None:
