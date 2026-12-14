@@ -1,3 +1,4 @@
+import json
 from typing import Sequence
 
 from reasondb.backends.text_qa import TextQaBackend
@@ -53,6 +54,42 @@ class ExtractAndDecisionFilter(ExtractAndQaFilter):
             boolean_question=True,
             logger=logger,
         )
+
+    async def _run_match_pairs(
+        self,
+        extracted_pairs: Sequence[tuple[str, str]],
+        match_template: str,
+        logger: FileLogger,
+    ):
+        requests = self._get_match_request_payloads(extracted_pairs, match_template)
+        return await self.decision_backend.run_direct(
+            questions=[question for question, _ in requests],
+            contexts=[context for _, context in requests],
+            boolean_question=True,
+            logger=logger,
+        )
+
+    def _get_match_request_payloads(
+        self,
+        extracted_pairs: Sequence[tuple[str, str]],
+        match_template: str,
+    ) -> list[tuple[str, str]]:
+        question_template = match_template.replace(
+            "{first_extracted}", "the first extracted value"
+        ).replace("{second_extracted}", "the second extracted value")
+        return [
+            (
+                question_template,
+                json.dumps(
+                    {
+                        "first extracted value": first,
+                        "second extracted value": second,
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+            for first, second in extracted_pairs
+        ]
 
     async def wind_down(self):
         await super().wind_down()
