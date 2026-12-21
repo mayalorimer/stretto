@@ -14,6 +14,7 @@ from reasondb.database.indentifier import (
 from reasondb.database.database import Database
 from reasondb.database.intermediate_state import IntermediateState
 from reasondb.evaluation.benchmark import LabelsDefinition
+from reasondb.evaluation.extraction_trace import build_extraction_trace_rows
 from reasondb.optimizer.sampler import ProfilingSampleSpecification
 from reasondb.query_plan.capabilities import Capabilities, BaseCapability
 from reasondb.query_plan.llm_parameters import (
@@ -111,6 +112,9 @@ class ExtractAndMatchFilter(PhysicalOperator):
         self.text_qa_backend = text_qa_backend
         self.text_similarity_backend = text_similarity_backend
         self.batch_size = 5
+        self.extraction_trace_method: Optional[str] = None
+        self.extraction_trace_rows: list[Dict[str, Any]] = []
+        self.decision_trace_rows: list[Dict[str, Any]] = []
         super().__init__(quality=quality, fake_cost=fake_cost)
 
     async def get_observation(
@@ -321,6 +325,31 @@ class ExtractAndMatchFilter(PhysicalOperator):
             __name__,
             f"ExtractAndMatchFilter: extraction right done in {_time.time() - t1:.3f}s",
         )
+        trace_method = getattr(self, "extraction_trace_method", None)
+        if trace_method is not None:
+            expression = observation.logical_plan_step.expression
+            self.extraction_trace_rows.extend(
+                build_extraction_trace_rows(
+                    method=trace_method,
+                    expression=expression,
+                    side="left",
+                    question=question1,
+                    data=unique_left,
+                    text_column=col1_name,
+                    answers=answers1_unique,
+                )
+            )
+            self.extraction_trace_rows.extend(
+                build_extraction_trace_rows(
+                    method=trace_method,
+                    expression=expression,
+                    side="right",
+                    question=question2,
+                    data=unique_right,
+                    text_column=col2_name,
+                    answers=answers2_unique,
+                )
+            )
 
         # Build text → extracted answer lookups + map to full N×M cartesian product (non-LLM overhead)
         t_mid = _time.time()
